@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 졸음방지 스터디 캠</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
+    <!-- MediaPipe Face Mesh & Camera Utils -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;800&display=swap');
+        body {
+            font-family: 'Pretendard', sans-serif;
+        }
+        .pulse-alarm {
+            animation: pulse-red 1s infinite;
+        }
+        @keyframes pulse-red {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            50% { box-shadow: 0 0 0 20px rgba(239, 68, 68, 0); }
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col justify-between">
+
+    <header class="bg-slate-800/80 backdrop-blur border-b border-slate-700 px-6 py-4 flex items-center justify-between sticky top-0 z-50">
+        <div class="flex items-center space-x-3">
+            <div class="bg-indigo-600 p-2.5 rounded-xl shadow-lg shadow-indigo-500/30">
+                <i class="fa-solid font-bold fa-eye text-xl text-white"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-extrabold bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
+                    FocusGuard AI
+                </h1>
+                <p class="text-xs text-slate-400">졸음 감지 & AI 동기부여 메이트</p>
+            </div>
+        </div>
+        <div class="flex items-center space-x-4">
+            <div id="statusBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+                카메라 대기 중
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto w-full p-4 md:p-6 grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1">
+        
+        <!-- Left: Camera Viewer & Detection Screen (2 Columns on Large Screens) -->
+        <div class="lg:col-span-2 flex flex-col space-y-4">
+            <div id="camContainer" class="relative bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl aspect-video flex items-center justify-center">
+                <!-- Video Display -->
+                <video id="webcam" class="w-full h-full object-cover -scale-x-100" playsinline></video>
+                <!-- Canvas Overlay for Eye Mesh -->
+                <canvas id="outputCanvas" class="absolute inset-0 w-full h-full -scale-x-100 pointer-events-none"></canvas>
+
+                <!-- Alarm Red Flash Screen Overlay -->
+                <div id="alarmOverlay" class="absolute inset-0 bg-red-600/40 hidden flex-col items-center justify-center backdrop-blur-sm z-20">
+                    <i class="fa-solid fa-triangle-exclamation text-7xl text-white animate-bounce mb-3"></i>
+                    <h2 class="text-3xl font-black text-white tracking-widest uppercase">경고! 눈을 뜨세요!</h2>
+                    <p class="text-white/80 mt-2 font-medium">졸음이 감지되었습니다!</p>
+                </div>
+
+                <!-- Initial Start Button Overlay -->
+                <div id="startOverlay" class="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center z-30">
+                    <div class="w-20 h-20 bg-indigo-500/10 rounded-full flex items-center justify-center mb-4 text-indigo-400 border border-indigo-500/20">
+                        <i class="fa-solid fa-video text-3xl"></i>
+                    </div>
+                    <h3 class="text-2xl font-bold mb-2">공부 모드 시작하기</h3>
+                    <p class="text-slate-400 text-sm max-w-md mb-6">
+                        카메라 권한을 허용하면 인공지능이 눈 감김을 실시간 추적하여 졸음 시 알람을 울려드립니다.
+                    </p>
+                    <button id="startBtn" onclick="initCamera()" class="px-8 py-3.5 bg-indigo-600 hover:bg-indigo-500 font-bold rounded-xl shadow-lg shadow-indigo-600/30 transition-all flex items-center gap-2 text-base">
+                        <i class="fa-solid fa-play"></i>
+                        카메라 켜고 시작
+                    </button>
+                </div>
+            </div>
+
+            <!-- Dashboard Stats & Settings Below Camera -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div class="bg-slate-800/60 border border-slate-700/60 rounded-xl p-4 text-center">
+                    <p class="text-xs text-slate-400 mb-1">총 졸음 횟수</p>
+                    <div id="sleepCount" class="text-3xl font-black text-rose-400">0 <span class="text-sm font-normal text-slate-400">회</span></div>
+                </div>
+                <div class="bg-slate-800/60 border border-slate-700/60 rounded-xl p-4 text-center">
+                    <p class="text-xs text-slate-400 mb-1">현재 상태</p>
+                    <div id="eyeStateText" class="text-lg font-bold text-emerald-400">대기 중</div>
+                </div>
+                <div class="bg-slate-800/60 border border-slate-700/60 rounded-xl p-4 text-center">
+                    <p class="text-xs text-slate-400 mb-1">눈 개폐도 (EAR)</p>
+                    <div id="earValue" class="text-lg font-bold text-indigo-300">0.00</div>
+                </div>
+                <div class="bg-slate-800/60 border border-slate-700/60 rounded-xl p-4 text-center">
+                    <p class="text-xs text-slate-400 mb-1">공부 시간</p>
+                    <div id="timerDisplay" class="text-lg font-bold text-amber-300">00:00:00</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Side: AI Assistant & History log -->
+        <div class="flex flex-col space-y-4">
+            <!-- AI Coach Section -->
+            <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-5 flex-1 flex flex-col shadow-xl">
+                <div class="flex items-center justify-between pb-4 border-b border-slate-700">
+                    <div class="flex items-center gap-2.5">
+                        <div class="w-9 h-9 rounded-lg bg-purple-600/20 text-purple-400 border border-purple-500/30 flex items-center justify-center">
+                            <i class="fa-solid fa-robot text-lg"></i>
+                        </div>
+                        <div>
+                            <h2 class="font-bold text-slate-100">AI 스터디 코치</h2>
+                            <p class="text-xs text-slate-400">3회 이상 졸면 따끔한 한마디!</p>
+                        </div>
+                    </div>
+                    <span id="aiStatusBadge" class="text-xs bg-slate-700 text-slate-300 px-2.5 py-1 rounded-full">대기 중</span>
+                </div>
+
+                <!-- AI Speech Container -->
+                <div class="my-4 flex-1 flex flex-col justify-center items-center bg-slate-900/80 border border-slate-800 rounded-xl p-5 text-center relative overflow-hidden min-h-[160px]">
+                    <div id="aiLoadingSpinner" class="hidden flex-col items-center gap-2">
+                        <div class="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+                        <p class="text-xs text-indigo-300 font-medium">AI 한마디 생성 중...</p>
+                    </div>
+                    <p id="aiMessage" class="text-slate-300 italic leading-relaxed font-medium">
+                        "아직 졸음 경고 횟수가 3회 미만입니다. 집중해서 공부를 시작해 볼까요?"
+                    </p>
+                </div>
+
+                <!-- Manual Test or Controls -->
+                <div class="flex gap-2">
+                    <button onclick="triggerAiAdvice(true)" class="flex-1 py-2.5 bg-slate-700 hover:bg-slate-600 text-xs font-semibold rounded-lg text-slate-300 transition-colors flex items-center justify-center gap-1.5">
+                        <i class="fa-solid fa-comment-dots"></i> AI 한마디 테스트
+                    </button>
+                    <button onclick="resetStats()" class="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 text-xs text-slate-400 hover:text-slate-200 rounded-lg border border-slate-700 transition-colors">
+                        <i class="fa-solid fa-rotate-right"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Sensitivity & Settings Card -->
+            <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-5 shadow-xl">
+                <h3 class="font-bold text-sm text-slate-200 mb-3 flex items-center gap-2">
+                    <i class="fa-solid fa-sliders text-indigo-400"></i> 감지 설정
+                </h3>
+                <div class="space-y-4">
+                    <div>
+                        <div class="flex justify-between text-xs text-slate-400 mb-1">
+                            <span>눈 감김 감지 임계값 (Threshold)</span>
+                            <span id="earThresVal" class="text-indigo-300 font-mono">0.21</span>
+                        </div>
+                        <input id="earThreshold" type="range" min="0.12" max="0.30" step="0.01" value="0.21" 
+                               class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                               oninput="document.getElementById('earThresVal').innerText = this.value">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs text-slate-400 mb-1">
+                            <span>경고 발생 감지 시간</span>
+                            <span id="timeThresVal" class="text-indigo-300 font-mono">1.5초</span>
+                        </div>
+                        <input id="timeThreshold" type="range" min="0.5" max="3.0" step="0.5" value="1.5" 
+                               class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                               oninput="document.getElementById('timeThresVal').innerText = this.value + '초'">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="text-center py-3 text-xs text-slate-500 border-t border-slate-800/80">
+        FocusGuard AI - 실시간 눈동자 모니터링 기반 스터디 보조 솔루션
+    </footer>
+
+    <script>
+        // Global App State
+        let sleepTotalCount = 0;
+        let isClosedState = false;
+        let closedStartTime = null;
+        let timerInterval = null;
+        let secondsStudied = 0;
+        let audioContext = null;
+        let alarmOscillator = null;
+        let isAlarmPlaying = false;
+        let lastAiTriggerCount = 0;
+
+        // Threshold default settings
+        let earThreshold = 0.21;
+        let durationThreshold = 1.5; // in seconds
+
+        // Elements
+        const webcamElement = document.getElementById('webcam');
+        const canvasElement = document.getElementById('outputCanvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const alarmOverlay = document.getElementById('alarmOverlay');
+        const startOverlay = document.getElementById('startOverlay');
+
+        // Gemini API Settings
+        const GEMINI_API_KEY = ""; // Provided automatically by Canvas execution environment
+        const GEMINI_MODEL = "gemini-3-flash-preview";
+
+        // Initialize Web Audio for Beep Alarm (No external audio file needed)
+        function initAudio() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+
+        function startBeepSound() {
+            if (isAlarmPlaying) return;
+            initAudio();
+            try {
+                alarmOscillator = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+
+                alarmOscillator.type = 'sawtooth';
+                alarmOscillator.frequency.setValueAtTime(880, audioContext.currentTime); // A5 note
+
+                // LFO for pulse sound effect
+                gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+
+                alarmOscillator.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+
+                alarmOscillator.start();
+                isAlarmPlaying = true;
+            } catch (e) {
+                console.error("Audio playback error:", e);
+            }
+        }
+
+        function stopBeepSound() {
+            if (alarmOscillator && isAlarmPlaying) {
+                try {
+                    alarmOscillator.stop();
+                    alarmOscillator.disconnect();
+                } catch(e){}
+                isAlarmPlaying = false;
+            }
+        }
+
+        // Eye Aspect Ratio (EAR) Calculation using MediaPipe 468 Face Landmarks
+        // Left eye landmarks index: [33, 160, 158, 133, 153, 144]
+        // Right eye landmarks index: [362, 385, 387, 263, 373, 380]
+        function calculateDistance(p1, p2) {
+            return Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2));
+        }
+
+        function getEyeAspectRatio(landmarks, eyeIndices) {
+            // Vertical distances
+            const v1 = calculateDistance(landmarks[eyeIndices[1]], landmarks[eyeIndices[5]]);
+            const v2 = calculateDistance(landmarks[eyeIndices[2]], landmarks[eyeIndices[4]]);
+            // Horizontal distance
+            const h = calculateDistance(landmarks[eyeIndices[0]], landmarks[eyeIndices[3]]);
+
+            if (h === 0) return 0;
+            return (v1 + v2) / (2.0 * h);
+        }
+
+        const LEFT_EYE_INDICES = [33, 160, 158, 133, 153, 144];
+        const RIGHT_EYE_INDICES = [362, 385, 387, 263, 373, 380];
+
+        // MediaPipe FaceMesh Initialization
+        const faceMesh = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+        });
+
+        faceMesh.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: true,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        faceMesh.onResults(onResults);
+
+        function onResults(results) {
+            // Resize canvas to match video stream
+            canvasElement.width = webcamElement.videoWidth;
+            canvasElement.height = webcamElement.videoHeight;
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+                const landmarks = results.multiFaceLandmarks[0];
+
+                // Calculate Eye Aspect Ratios
+                const leftEAR = getEyeAspectRatio(landmarks, LEFT_EYE_INDICES);
+                const rightEAR = getEyeAspectRatio(landmarks, RIGHT_EYE_INDICES);
+                const avgEAR = (leftEAR + rightEAR) / 2.0;
+
+                // Render EAR Value
+                document.getElementById('earValue').innerText = avgEAR.toFixed(2);
+
+                // Read threshold values from sliders
+                earThreshold = parseFloat(document.getElementById('earThreshold').value);
+                durationThreshold = parseFloat(document.getElementById('timeThreshold').value);
+
+                // Draw Eye Mesh Outlines for feedback
+                drawEyeMesh(landmarks, LEFT_EYE_INDICES);
+                drawEyeMesh(landmarks, RIGHT_EYE_INDICES);
+
+                // Eye State Logic
+                if (avgEAR < earThreshold) {
+                    if (!isClosedState) {
+                        isClosedState = true;
+                        closedStartTime = Date.now();
+                    } else {
+                        const elapsedSeconds = (Date.now() - closedStartTime) / 1000;
+                        if (elapsedSeconds >= durationThreshold) {
+                            handleDrowsinessAlert();
+                        }
+                    }
+                    document.getElementById('eyeStateText').innerText = "눈 감음 감지!";
+                    document.getElementById('eyeStateText').className = "text-lg font-bold text-rose-400 animate-pulse";
+                } else {
+                    if (isClosedState) {
+                        isClosedState = false;
+                        closedStartTime = null;
+                        clearDrowsinessAlert();
+                    }
+                    document.getElementById('eyeStateText').innerText = "집중 중";
+                    document.getElementById('eyeStateText').className = "text-lg font-bold text-emerald-400";
+                }
+            } else {
+                document.getElementById('eyeStateText').innerText = "얼굴 미감지";
+                document.getElementById('eyeStateText').className = "text-lg font-bold text-amber-400";
+            }
+            canvasCtx.restore();
+        }
+
+        // Highlight eyes on canvas
+        function drawEyeMesh(landmarks, indices) {
+            canvasCtx.beginPath();
+            const firstPoint = landmarks[indices[0]];
+            canvasCtx.moveTo(firstPoint.x * canvasElement.width, firstPoint.y * canvasElement.height);
+
+            for (let i = 1; i < indices.length; i++) {
+                const point = landmarks[indices[i]];
+                canvasCtx.lineTo(point.x * canvasElement.width, point.y * canvasElement.height);
+            }
+            canvasCtx.closePath();
+            canvasCtx.lineWidth = 2;
+            canvasCtx.strokeStyle = isClosedState ? '#f43f5e' : '#10b981';
+            canvasCtx.stroke();
+        }
+
+        let alertTriggeredForCurrentSleep = false;
+
+        function handleDrowsinessAlert() {
+            alarmOverlay.classList.remove('hidden');
+            alarmOverlay.classList.add('flex');
+            startBeepSound();
+
+            if (!alertTriggeredForCurrentSleep) {
+                alertTriggeredForCurrentSleep = true;
+                sleepTotalCount++;
+                document.getElementById('sleepCount').innerText = sleepTotalCount;
+
+                // When sleep count exceeds or hits 3 times (and for subsequent multiples)
+                if (sleepTotalCount >= 3 && sleepTotalCount !== lastAiTriggerCount) {
+                    lastAiTriggerCount = sleepTotalCount;
+                    triggerAiAdvice(false);
+                }
+            }
+        }
+
+        function clearDrowsinessAlert() {
+            alarmOverlay.classList.add('hidden');
+            alarmOverlay.classList.remove('flex');
+            stopBeepSound();
+            alertTriggeredForCurrentSleep = false;
+        }
+
+        // Call Gemini API for dynamic motivational or scolding message
+        async function triggerAiAdvice(isTestMode = false) {
+            const aiMessageEl = document.getElementById('aiMessage');
+            const aiSpinner = document.getElementById('aiLoadingSpinner');
+            const aiStatusBadge = document.getElementById('aiStatusBadge');
+
+            aiMessageEl.classList.add('hidden');
+            aiSpinner.classList.remove('hidden');
+            aiSpinner.classList.add('flex');
+            aiStatusBadge.innerText = "생성 중...";
+            aiStatusBadge.className = "text-xs bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2.5 py-1 rounded-full";
+
+            const prompt = `
+            너는 학생의 공부를 밀착 관리해 주는 단호하면서도 따뜻한 AI 스터디 코치야.
+            학생이 공부 도중 졸아서 눈을 감은 횟수가 총 ${sleepTotalCount}회가 되었어. 
+            학생에게 정신이 번쩍 들도록 따끔하면서도 마음을 다잡게 만들어주는 한마디를 2~3문장 이내로 직설적이고 강렬하게 말해줘.
+            해요체나 단정한 반말 스타일을 사용하고 위트 있으면서도 공부 의지를 자극해줘.
+            `;
+
+            try {
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
+                
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: prompt }] }]
+                    })
+                });
+
+                const data = await response.json();
+                const aiResponseText = data.candidates?.[0]?.content?.parts?.[0]?.text || "졸음을 이겨내고 목표를 떠올려보세요! 지금 잠들면 꿈을 꾸지만, 공부하면 꿈을 이룹니다!";
+
+                aiMessageEl.innerText = `"${aiResponseText.trim()}"`;
+                speakText(aiResponseText.trim());
+
+                aiStatusBadge.innerText = `졸음 ${sleepTotalCount}회 감지 피드백`;
+                aiStatusBadge.className = "text-xs bg-rose-500/20 text-rose-300 border border-rose-500/30 px-2.5 py-1 rounded-full";
+
+            } catch (error) {
+                console.error("Gemini API Error:", error);
+                const defaultMsg = "벌써 3번 넘게 졸으셨네요! 지금 세수 한 번 하고 와서 다시 집중해 볼까요? 당신의 목표를 잊지 마세요!";
+                aiMessageEl.innerText = `"${defaultMsg}"`;
+                speakText(defaultMsg);
+                aiStatusBadge.innerText = "AI 기본 피드백";
+            } finally {
+                aiSpinner.classList.add('hidden');
+                aiSpinner.classList.remove('flex');
+                aiMessageEl.classList.remove('hidden');
+            }
+        }
+
+        // Browser Web Speech API for Audio Voice Message
+        function speakText(text) {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel(); // Stop prior speech
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'ko-KR';
+                utterance.rate = 1.0;
+                utterance.pitch = 1.0;
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        // Initialize Camera Stream
+        async function initCamera() {
+            initAudio();
+            startOverlay.classList.add('hidden');
+            document.getElementById('statusBadge').className = "px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-2";
+            document.getElementById('statusBadge').innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> 감지 모딩 중`;
+
+            const camera = new Camera(webcamElement, {
+                onFrame: async () => {
+                    await faceMesh.send({ image: webcamElement });
+                },
+                width: 1280,
+                height: 720
+            });
+
+            try {
+                await camera.start();
+                startTimer();
+            } catch (err) {
+                alert("웹캠을 활성화할 수 없습니다. 웹캠 권한 및 연결 상태를 확인해 주세요.");
+                console.error(err);
+            }
+        }
+
+        // Study Timer
+        function startTimer() {
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                secondsStudied++;
+                const hrs = String(Math.floor(secondsStudied / 3600)).padStart(2, '0');
+                const mins = String(Math.floor((secondsStudied % 3600) / 60)).padStart(2, '0');
+                const secs = String(secondsStudied % 60).padStart(2, '0');
+                document.getElementById('timerDisplay').innerText = `${hrs}:${mins}:${secs}`;
+            }, 1000);
+        }
+
+        function resetStats() {
+            sleepTotalCount = 0;
+            lastAiTriggerCount = 0;
+            document.getElementById('sleepCount').innerText = '0';
+            document.getElementById('aiMessage').innerText = '"아직 졸음 경고 횟수가 3회 미만입니다. 집중해서 공부를 시작해 볼까요?"';
+            document.getElementById('aiStatusBadge').innerText = "대기 중";
+            document.getElementById('aiStatusBadge').className = "text-xs bg-slate-700 text-slate-300 px-2.5 py-1 rounded-full";
+        }
+    </script>
+</body>
+</html>

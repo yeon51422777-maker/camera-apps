@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>꽃 마법봉</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap">
+<style>
+/* 전체 화면 카메라 + 위에 꽃 캔버스. 조작부는 화면 가장자리에 작게 */
+:root{
+  --ink:#fffaf2;
+  --glass:rgba(20,16,24,.55);
+  --glass-line:rgba(255,255,255,.18);
+  --petal:#ff5d8f;
+  --pollen:#ffd23f;
+  --leaf:#4caf6a;
+  --display:"Jua","Gowun Dodum",system-ui,sans-serif;
+  --body:"Gowun Dodum",system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:#0d0b10;color:var(--ink);font-family:var(--body);overflow:hidden}
+#stage{position:fixed;inset:0}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);background:#0d0b10}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+
+/* 상단 조작부 */
+.bar{position:fixed;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));left:max(14px,env(safe-area-inset-left));
+  display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;z-index:5;pointer-events:none}
+.brand{font-family:var(--display);font-size:22px;letter-spacing:.02em;text-shadow:0 2px 10px rgba(0,0,0,.5);pointer-events:auto}
+.brand b{color:var(--pollen);font-weight:400}
+.tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap;pointer-events:auto;
+  background:var(--glass);border:1px solid var(--glass-line);border-radius:999px;padding:5px 6px;backdrop-filter:blur(10px)}
+.tools button,.tools label{font:inherit;font-size:13px;color:var(--ink);background:transparent;border:0;border-radius:999px;padding:7px 12px;cursor:pointer;display:flex;align-items:center;gap:6px}
+.tools button:hover,.tools label:hover{background:rgba(255,255,255,.12)}
+.tools button:focus-visible,.start button:focus-visible{outline:2px solid var(--pollen);outline-offset:2px}
+.tools button[aria-pressed="false"]{opacity:.55}
+.tools input[type=range]{width:80px;accent-color:var(--petal)}
+
+/* 하단 안내 */
+.hint{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:5;
+  display:flex;gap:14px;align-items:center;background:var(--glass);border:1px solid var(--glass-line);backdrop-filter:blur(10px);
+  border-radius:999px;padding:9px 18px;font-size:15px;white-space:nowrap;max-width:calc(100% - 28px);overflow:hidden}
+.hint span{opacity:.6}
+.chips{position:fixed;left:max(14px,env(safe-area-inset-left));bottom:max(70px,calc(env(safe-area-inset-bottom) + 70px));display:flex;flex-direction:column;gap:6px;z-index:5}
+.chip{font-size:13px;background:var(--glass);border:1px solid var(--glass-line);border-radius:999px;padding:5px 12px;backdrop-filter:blur(10px)}
+.count{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:max(70px,calc(env(safe-area-inset-bottom) + 70px));z-index:5;font-size:13px;opacity:.75;font-variant-numeric:tabular-nums}
+
+/* 시작 화면 */
+.start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:24px;
+  background:radial-gradient(ellipse at 30% 20%,#3b1830 0%,#140f18 60%)}
+.start .card{max-width:440px;text-align:center;display:flex;flex-direction:column;gap:18px;align-items:center}
+.start canvas{position:static;width:180px;height:180px}
+.start h1{font-family:var(--display);font-weight:400;font-size:44px;margin:0;line-height:1.1}
+.start p{margin:0;line-height:1.7;opacity:.85}
+.howto{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;text-align:left;font-size:15px;background:rgba(255,255,255,.06);border:1px solid var(--glass-line);border-radius:16px;padding:14px 18px}
+.howto b{font-family:var(--display);font-weight:400;color:var(--pollen)}
+.start button{font-family:var(--display);font-size:20px;color:#2a0f1c;background:var(--pollen);border:0;border-radius:999px;padding:14px 34px;cursor:pointer;box-shadow:0 6px 24px rgba(255,210,63,.35)}
+.start button:disabled{opacity:.6;cursor:wait}
+.status{font-size:13px;opacity:.7;min-height:1.4em}
+.status.err{color:#ff9aa8;opacity:1}
+@media (max-width:560px){.brand{font-size:18px}.tools label span{display:none}.hint{font-size:13px;gap:10px}}
+@media (prefers-reduced-motion:reduce){.start button{box-shadow:none}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="fx"></canvas>
+</div>
+
+<div class="bar">
+  <div class="brand">꽃 <b>마법봉</b></div>
+  <div class="tools">
+    <label title="꽃 크기"><span>꽃 크기</span><input id="size" type="range" min="18" max="70" value="38"></label>
+    <button id="btnSkel" aria-pressed="true" title="손 뼈대 보이기 (H)">손 뼈대</button>
+    <button id="btnClear" title="모두 지우기 (C)">지우기</button>
+    <button id="btnShot" title="사진 저장 (S)">사진 저장</button>
+    <button id="btnFull" title="전체 화면 (F)">전체 화면</button>
+  </div>
+</div>
+
+<div class="chips" id="chips"></div>
+<div class="count" id="count"></div>
+<div class="hint">☝️ 검지로 가리키면 꽃이 피어요 <span>·</span> ✋ 손바닥을 펴면 흩날려요</div>
+
+<div class="start" id="start">
+  <div class="card">
+    <canvas id="logo" width="360" height="360"></canvas>
+    <h1>꽃 마법봉</h1>
+    <p>카메라가 손을 알아보고, 손끝이 지나간 자리에 꽃을 피워요.</p>
+    <div class="howto">
+      <span>☝️</span><span><b>가리키기</b> 검지만 펴고 허공에 그리면 꽃길이 생겨요</span>
+      <span>✋</span><span><b>손바닥 펴기</b> 다섯 손가락을 쫙 펴면 꽃이 흩날려요</span>
+      <span>🙌</span><span><b>두 손</b> 양손으로 동시에 그릴 수 있어요</span>
+    </div>
+    <button id="btnStart">카메라 켜기</button>
+    <div class="status" id="status"></div>
+  </div>
+</div>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), cv = $("fx"), ctx = cv.getContext("2d");
+const statusEl = $("status");
+
+/* ---------- 꽃 스프라이트 ---------- */
+const PALETTE = ["#ff4d6d","#ff8fab","#ffb703","#fb8500","#3a86ff","#8ecae6","#8338ec","#c77dff","#ff006e","#ffd60a","#f72585","#ffffff","#4cc9f0","#e63946","#ff99c8","#a0e426"];
+const CENTERS = ["#ffd23f","#ffb703","#ff7b00","#fff3b0","#6a2c70","#3d2b1f"];
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const R = 64; // 스프라이트 반지름(px)
+
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) + amt, g = ((n >> 8) & 255) + amt, b = (n & 255) + amt;
+  r = Math.max(0, Math.min(255, r)); g = Math.max(0, Math.min(255, g)); b = Math.max(0, Math.min(255, b));
+  return `rgb(${r},${g},${b})`;
+}
+
+function petalRing(c, count, len, wid, color, offset = 0, round = false) {
+  for (let i = 0; i < count; i++) {
+    c.save();
+    c.rotate(offset + (i / count) * Math.PI * 2);
+    c.beginPath();
+    if (round) c.arc(0, -len * 0.55, wid, 0, Math.PI * 2);
+    else c.ellipse(0, -len * 0.55, wid, len * 0.55, 0, 0, Math.PI * 2);
+    const g = c.createLinearGradient(0, 0, 0, -len);
+    g.addColorStop(0, shade(color, -40));
+    g.addColorStop(0.5, color);
+    g.addColorStop(1, shade(color, 25));
+    c.fillStyle = g;
+    c.fill();
+    c.lineWidth = 2;
+    c.strokeStyle = "rgba(40,20,30,.28)";
+    c.stroke();
+    c.restore();
+  }
+}
+
+function center(c, r, color) {
+  c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2);
+  c.fillStyle = color; c.fill();
+  c.lineWidth = 2; c.strokeStyle = "rgba(40,20,30,.3)"; c.stroke();
+  c.fillStyle = "rgba(0,0,0,.18)";
+  for (let i = 0; i < 7; i++) {
+    const a = Math.random() * Math.PI * 2, d = Math.random() * r * 0.6;
+    c.beginPath(); c.arc(Math.cos(a) * d, Math.sin(a) * d, r * 0.12, 0, Math.PI * 2); c.fill();
+  }
+  c.beginPath(); c.arc(-r * 0.3, -r * 0.3, r * 0.28, 0, Math.PI * 2);
+  c.fillStyle = "rgba(255,255,255,.45)"; c.fill();
+}
+
+function makeSprite(type) {
+  const s = document.createElement("canvas");
+  s.width = s.height = R * 2;
+  const c = s.getContext("2d");
+  c.translate(R, R);
+  const col = pick(PALETTE), col2 = pick(PALETTE), mid = pick(CENTERS);
+  switch (type) {
+    case "daisy":
+      petalRing(c, 14, 58, 8, Math.random() < 0.5 ? "#ffffff" : col);
+      center(c, 15, "#ffc93c");
+      break;
+    case "five":
+      petalRing(c, 5, 52, 22, col, Math.random(), true);
+      center(c, 13, mid);
+      break;
+    case "cosmos":
+      petalRing(c, 8, 60, 14, col, Math.random());
+      center(c, 12, mid);
+      break;
+    case "mum":
+      petalRing(c, 18, 60, 6, col);
+      petalRing(c, 14, 40, 6, shade(col, 30), 0.2);
+      center(c, 9, mid);
+      break;
+    case "double":
+      petalRing(c, 6, 60, 20, col, 0, true);
+      petalRing(c, 6, 36, 14, col2, Math.PI / 6, true);
+      center(c, 10, mid);
+      break;
+    case "leaf": {
+      const g = pick(["#3fa34d","#5cb85c","#7bc043","#2e8b57"]);
+      c.rotate(Math.random() * Math.PI);
+      c.beginPath();
+      c.moveTo(0, -56); c.quadraticCurveTo(30, 0, 0, 56); c.quadraticCurveTo(-30, 0, 0, -56);
+      c.fillStyle = g; c.fill();
+      c.lineWidth = 2; c.strokeStyle = "rgba(10,40,20,.35)"; c.stroke();
+      c.beginPath(); c.moveTo(0, -46); c.lineTo(0, 46); c.strokeStyle = "rgba(255,255,255,.35)"; c.stroke();
+      break;
+    }
+  }
+  return s;
+}
+
+const TYPES = ["daisy","five","five","cosmos","mum","double","double","leaf"];
+const SPRITES = Array.from({ length: 60 }, () => makeSprite(pick(TYPES)));
+
+/* 시작 화면 로고: 꽃다발 */
+(() => {
+  const l = $("logo").getContext("2d");
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * 120, sz = 50 + Math.random() * 40;
+    l.drawImage(pick(SPRITES), 180 + Math.cos(a) * d - sz / 2, 180 + Math.sin(a) * d - sz / 2, sz, sz);
+  }
+})();
+
+/* ---------- 캔버스 크기 ---------- */
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener("resize", resize); resize();
+
+/* 영상 좌표(0~1) → 화면 좌표 (object-fit:cover + 좌우 반전) */
+function toScreen(p) {
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const s = Math.max(W / vw, H / vh), dw = vw * s, dh = vh * s;
+  return { x: (W - dw) / 2 + (1 - p.x) * dw, y: (H - dh) / 2 + p.y * dh };
+}
+
+/* ---------- 손 모양 판별 ---------- */
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function fingersUp(lm) {
+  const w = lm[0];
+  const up = (tip, pip) => d2(lm[tip], w) > d2(lm[pip], w) * 1.12;
+  const palm = d2(lm[0], lm[9]);
+  return {
+    thumb: d2(lm[4], lm[17]) > palm * 0.95,
+    index: up(8, 6), middle: up(12, 10), ring: up(16, 14), pinky: up(20, 18),
+  };
+}
+function gesture(lm) {
+  const f = fingersUp(lm);
+  if (f.index && f.middle && f.ring && f.pinky) return "open";
+  if (f.index && !f.middle && !f.ring && !f.pinky) return "point";
+  return "rest";
+}
+
+/* ---------- 꽃 ---------- */
+let flowers = [];
+const MAX = 1800;
+let flowerSize = +$("size").value;
+$("size").addEventListener("input", (e) => (flowerSize = +e.target.value));
+
+function plant(x, y) {
+  const sz = flowerSize * (0.7 + Math.random() * 0.6);
+  flowers.push({
+    sp: pick(SPRITES), x: x + (Math.random() - 0.5) * flowerSize * 0.5, y: y + (Math.random() - 0.5) * flowerSize * 0.5,
+    size: sz, rot: Math.random() * Math.PI * 2, phase: Math.random() * 6.28,
+    born: performance.now(), flying: false, vx: 0, vy: 0, vr: 0, life: 1,
+  });
+  if (flowers.length > MAX) flowers.splice(0, flowers.length - MAX);
+}
+
+function scatter(cx, cy) {
+  for (const f of flowers) {
+    if (f.flying) continue;
+    const dx = f.x - cx, dy = f.y - cy, d = Math.hypot(dx, dy) || 1;
+    const sp = 220 + Math.random() * 420;
+    f.flying = true;
+    f.vx = (dx / d) * sp + (Math.random() - 0.5) * 160;
+    f.vy = (dy / d) * sp - 120 - Math.random() * 160;
+    f.vr = (Math.random() - 0.5) * 8;
+    f.life = 1;
+  }
+}
+
+const easeOutBack = (t) => { const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+
+/* ---------- 손 상태 (손마다) ---------- */
+const hands = {}; // key: Left/Right
+function handState(key) {
+  return (hands[key] ||= { tip: null, last: null, g: "rest", streak: 0, stable: "rest", carry: 0 });
+}
+
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+let showSkel = true;
+
+function drawSkeleton(pts) {
+  ctx.save();
+  ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineCap = "round";
+  ctx.beginPath();
+  for (const [a, b] of BONES) { ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y); }
+  ctx.stroke();
+  ctx.fillStyle = "#fff";
+  for (const p of pts) { ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, 6.28); ctx.fill(); }
+  ctx.restore();
+}
+
+/* ---------- 메인 루프 ---------- */
+let landmarker = null, lastVideoTime = -1, lastFrame = performance.now();
+const LABEL = { point: "☝️ 꽃 심는 중", open: "✋ 흩날리기", rest: "✊ 쉬는 중" };
+
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
+  ctx.clearRect(0, 0, W, H);
+
+  let results = null;
+  if (landmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    results = landmarker.detectForVideo(video, now);
+  }
+
+  const seen = new Set();
+  const skeletons = [];
+  if (results && results.landmarks) {
+    results.landmarks.forEach((lm, i) => {
+      const key = results.handedness?.[i]?.[0]?.categoryName || "h" + i;
+      seen.add(key);
+      const st = handState(key);
+      const g = gesture(lm);
+      st.streak = g === st.g ? st.streak + 1 : 1;
+      st.g = g;
+      const prevStable = st.stable;
+      if (st.streak >= (g === "point" ? 2 : 4)) st.stable = g;
+
+      const pts = lm.map(toScreen);
+      skeletons.push(pts);
+
+      // 손끝 위치 부드럽게
+      const raw = pts[8];
+      st.tip = st.tip ? { x: st.tip.x + (raw.x - st.tip.x) * 0.55, y: st.tip.y + (raw.y - st.tip.y) * 0.55 } : { ...raw };
+
+      if (st.stable === "point") {
+        if (st.last) {
+          const dist = d2(st.last, st.tip), step = Math.max(6, flowerSize * 0.42);
+          st.carry += dist;
+          let n = 0;
+          while (st.carry >= step && n < 30) {
+            const t = 1 - (st.carry - step) / Math.max(dist, 1e-3);
+            plant(st.last.x + (st.tip.x - st.last.x) * t, st.last.y + (st.tip.y - st.last.y) * t);
+            st.carry -= step; n++;
+          }
+        } else {
+          plant(st.tip.x, st.tip.y);
+        }
+        st.last = { ...st.tip };
+      } else {
+        st.last = null; st.carry = 0;
+      }
+
+      if (st.stable === "open" && prevStable !== "open") scatter(pts[9].x, pts[9].y);
+    });
+  }
+  if (results) for (const k of Object.keys(hands)) if (!seen.has(k)) delete hands[k];
+
+  // 꽃 그리기
+  const keep = [];
+  for (const f of flowers) {
+    let scale = 1;
+    const age = now - f.born;
+    if (age < 320) scale = Math.max(0, easeOutBack(age / 320));
+    let rot = f.rot + Math.sin(now / 900 + f.phase) * 0.12;
+    if (f.flying) {
+      f.vy += 260 * dt; f.vx *= 0.985;
+      f.x += f.vx * dt; f.y += f.vy * dt;
+      f.rot += f.vr * dt; rot = f.rot;
+      f.life -= dt * 0.75;
+      if (f.life <= 0 || f.y > H + 80) continue;
+      ctx.globalAlpha = Math.min(1, f.life * 1.4);
+    }
+    const s = f.size * scale;
+    ctx.save();
+    ctx.translate(f.x, f.y); ctx.rotate(rot);
+    ctx.drawImage(f.sp, -s / 2, -s / 2, s, s);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    keep.push(f);
+  }
+  flowers = keep;
+
+  if (showSkel) skeletons.forEach(drawSkeleton);
+
+  // 손끝 반짝이
+  for (const st of Object.values(hands)) {
+    if (st.stable === "point" && st.tip) {
+      ctx.beginPath(); ctx.arc(st.tip.x, st.tip.y, 7 + Math.sin(now / 120) * 2, 0, 6.28);
+      ctx.fillStyle = "rgba(255,210,63,.9)"; ctx.fill();
+    }
+  }
+
+  if (results) {
+    $("chips").innerHTML = Object.entries(hands)
+      .map(([k, st]) => `<div class="chip">${k === "Left" ? "오른손" : k === "Right" ? "왼손" : "손"} · ${LABEL[st.stable]}</div>`).join("");
+  }
+  $("count").textContent = flowers.length ? `꽃 ${flowers.length}송이` : "";
+
+  requestAnimationFrame(loop);
+}
+
+/* ---------- 시작 ---------- */
+async function start() {
+  const btn = $("btnStart");
+  btn.disabled = true;
+  statusEl.className = "status";
+  try {
+    statusEl.textContent = "카메라를 켜는 중…";
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+
+    statusEl.textContent = "손 인식 모델을 불러오는 중… (처음엔 몇 초 걸려요)";
+    const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate },
+      runningMode: "VIDEO", numHands: 2,
+      minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.5,
+    });
+    try { landmarker = await HandLandmarker.createFromOptions(fileset, opts("GPU")); }
+    catch { landmarker = await HandLandmarker.createFromOptions(fileset, opts("CPU")); }
+
+    $("start").hidden = true;
+  } catch (e) {
+    console.error(e);
+    btn.disabled = false;
+    statusEl.className = "status err";
+    statusEl.textContent = e && e.name === "NotAllowedError"
+      ? "카메라 권한이 막혀 있어요. 주소창 왼쪽 자물쇠 아이콘에서 카메라를 '허용'으로 바꿔 주세요."
+      : e && e.name === "NotFoundError"
+      ? "연결된 카메라를 찾지 못했어요."
+      : "시작하지 못했어요. 인터넷 연결과 https 주소인지 확인해 주세요.";
+  }
+}
+$("btnStart").addEventListener("click", start);
+requestAnimationFrame(loop);
+
+/* ---------- 도구 ---------- */
+function toggleSkel() { showSkel = !showSkel; $("btnSkel").setAttribute("aria-pressed", String(showSkel)); }
+function clearAll() { flowers = []; }
+function full() {
+  if (document.fullscreenElement) document.exitFullscreen?.();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+function shot() {
+  const c = document.createElement("canvas");
+  c.width = W * DPR; c.height = H * DPR;
+  const x = c.getContext("2d");
+  const vw = video.videoWidth || 1, vh = video.videoHeight || 1;
+  const s = Math.max(c.width / vw, c.height / vh), dw = vw * s, dh = vh * s;
+  x.save(); x.translate(c.width, 0); x.scale(-1, 1);
+  x.drawImage(video, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+  x.restore();
+  x.drawImage(cv, 0, 0);
+  const a = document.createElement("a");
+  a.href = c.toDataURL("image/png");
+  a.download = `꽃마법봉_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
+  a.click();
+}
+$("btnSkel").addEventListener("click", toggleSkel);
+$("btnClear").addEventListener("click", clearAll);
+$("btnFull").addEventListener("click", full);
+$("btnShot").addEventListener("click", shot);
+addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  const k = e.key.toLowerCase();
+  if (k === "h") toggleSkel();
+  else if (k === "c") clearAll();
+  else if (k === "f") full();
+  else if (k === "s") shot();
+});
+</script>
+</body>
+</html>
